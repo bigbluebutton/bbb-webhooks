@@ -24,6 +24,7 @@ export default class WebhooksEvent {
     "meeting-screenshare-started",
     "meeting-screenshare-stopped",
     "meeting-presentation-changed",
+    "meeting-room-configured",
     "user-joined",
     "user-left",
     "user-audio-voice-enabled",
@@ -72,6 +73,7 @@ export default class WebhooksEvent {
       "ScreenshareRtmpBroadcastStoppedEvtMsg",
       "SetCurrentPresentationEvtMsg",
       "RecordingStatusChangedEvtMsg",
+      "RoomConfiguredEvtMsg",
     ],
     USER_EVENTS: [
       "UserJoinedMeetingEvtMsg",
@@ -331,6 +333,22 @@ export default class WebhooksEvent {
           }
         };
 
+        break;
+      }
+
+      case "RoomConfiguredEvtMsg": {
+        const { roomMode, settings, setBy, setOn } = messageObj.core.body;
+        // settings is passed through as akka sends it: the room's lockSettings,
+        // usersPolicies and voiceSettings once the mode is applied
+        this.outputEvent.data.attributes["room-mode"] = {
+          "mode": roomMode,
+          "settings": settings,
+          "set-by": {
+            "internal-user-id": setBy,
+            "external-user-id": UserMapping.get().getExternalUserID(setBy) || "",
+          },
+          "set-on": setOn,
+        };
         break;
       }
 
@@ -675,6 +693,7 @@ export default class WebhooksEvent {
       case "ScreenshareRtmpBroadcastStartedEvtMsg": return "meeting-screenshare-started";
       case "ScreenshareRtmpBroadcastStoppedEvtMsg": return "meeting-screenshare-stopped";
       case "SetCurrentPresentationEvtMsg": return "meeting-presentation-changed";
+      case "RoomConfiguredEvtMsg": return "meeting-room-configured";
       case "UserJoinedMeetingEvtMsg": return "user-joined";
       case "UserLeftMeetingEvtMsg": return "user-left";
       case "UserJoinedVoiceConfToClientEvtMsg": return "user-audio-voice-enabled";
