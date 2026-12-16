@@ -702,20 +702,33 @@ export default function suite({
     });
 
     it('should post raw message ', (done) => {
-      catcher.once('callback', (body) => {
+      // The raw hook gets every event the suite publishes, and deliveries made
+      // while nothing listened here are retried, Helpers.rawMessage included:
+      // this one is tagged with its own timestamp, and the others are skipped
+      const message = JSON.parse(JSON.stringify(Helpers.rawMessage));
+      message.envelope.timestamp = Date.now();
+
+      const onCallback = (body) => {
         try {
-          let parsed = JSON.parse(body?.event);
-          if (parsed[0]?.envelope?.name == Helpers.rawMessage.envelope.name) {
-            done();
-          } else {
-            done(new Error("message is not raw"));
+          const [event] = JSON.parse(body?.event);
+          // A mapped event has data; raw ones come as their source sent them
+          if (event?.data != null) {
+            catcher.removeListener('callback', onCallback);
+            done(new Error("message is not raw: " + body?.event));
+            return;
           }
+          if (event?.envelope?.name !== message.envelope.name
+            || event.envelope.timestamp !== message.envelope.timestamp) return;
+          catcher.removeListener('callback', onCallback);
+          done();
         } catch (error) {
+          catcher.removeListener('callback', onCallback);
           done(error);
         }
-      });
+      };
 
-      redisClient.publish(testChannel, JSON.stringify(Helpers.rawMessage));
+      catcher.on('callback', onCallback);
+      redisClient.publish(testChannel, JSON.stringify(message));
     })
   });
 
