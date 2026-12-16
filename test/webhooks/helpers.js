@@ -255,5 +255,51 @@ helpers.rawMessageUserRoleChanged = {
     }
   }
 };
+helpers.rawMessageRoomConfigured = {
+  envelope: {
+    name: 'RoomConfiguredEvtMsg',
+    routing: {
+      msgType: 'BROADCAST_TO_MEETING',
+      meetingId: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678-1764849600000',
+      userId: 'w_roommoderator'
+    },
+    timestamp: 1764849660123
+  },
+  core: {
+    header: {
+      name: 'RoomConfiguredEvtMsg',
+      meetingId: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678-1764849600000',
+      userId: 'w_roommoderator'
+    },
+    body: {
+      roomMode: 'class',
+      settings: {
+        lockSettings: {
+          disableCam: false,
+          disableMic: false,
+          disablePrivateChat: false,
+          disablePublicChat: false,
+          disableNotes: false,
+          hideUserList: false,
+          lockOnJoin: true,
+          lockOnJoinConfigurable: false,
+          hideViewersCursor: false,
+          hideViewersAnnotation: false,
+          presenterPolicy: 'requireApproval'
+        },
+        usersPolicies: {
+          webcamsOnlyForModerator: false,
+          guestPolicy: 'ALWAYS_ACCEPT',
+          multiUserWhiteboardEnabled: true
+        },
+        voiceSettings: {
+          muteOnStart: true
+        }
+      },
+      setBy: 'w_roommoderator',
+      setOn: 1764849660120
+    }
+  }
+};
 
 export default helpers;

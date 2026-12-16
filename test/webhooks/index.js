@@ -6,6 +6,7 @@ import Utils from '../../src/out/webhooks/utils.js';
 import responses from '../../src/out/webhooks/api/responses.js';
 import Hook from '../../src/db/redis/hooks.js';
 import UserMapping from '../../src/db/redis/user-mapping.js';
+import IDMapping from '../../src/db/redis/id-mapping.js';
 import Helpers from './helpers.js'
 import HooksPostCatcher from './hooks-post-catcher.js';
 
@@ -395,6 +396,220 @@ export default function suite({
 
       catcher.on('callback', onCallback);
       redisClient.publish(testChannel, JSON.stringify(changerJoined));
+    })
+  });
+
+  describe('/POST mapped meeting-room-configured message', () => {
+    let catcher;
+    const roomConfigured = Helpers.rawMessageRoomConfigured;
+    const meetingIntId = roomConfigured.core.header.meetingId;
+    const { setBy } = roomConfigured.core.body;
+
+    // A copy of the room configured message with another mode and settings
+    const withMode = (roomMode, settingsPatch = {}) => {
+      const message = JSON.parse(JSON.stringify(roomConfigured));
+      const { settings } = message.core.body;
+      message.core.body.roomMode = roomMode;
+      Object.keys(settingsPatch).forEach((group) => {
+        settings[group] = { ...settings[group], ...settingsPatch[group] };
+      });
+      return message;
+    };
+
+    const mappedEventsOf = (body) => JSON.parse(body?.event).map((event) => event.data || {});
+
+    before((done) => {
+      catcher = new HooksPostCatcher(WH_CONFIG.permanentURLs[1].url);
+      const hooks = Hook.get().getAllGlobalHooks();
+      const hook = hooks[0];
+      Helpers.flushredis(hook);
+      catcher.start().then(() => {
+        done();
+      });
+    });
+
+    // Flushing Redis leaves the in-memory mapping caches intact. A test that
+    // times out leaves its listener behind, so drop it here.
+    afterEach(() => {
+      catcher.removeAllListeners('callback');
+      return Promise.all([
+        UserMapping.get().removeMapping(setBy),
+        IDMapping.get().removeMapping(meetingIntId),
+      ]);
+    });
+
+    after((done) => {
+      const hooks = Hook.get().getAllGlobalHooks();
+      const hook = hooks[0];
+      Helpers.flushredis(hook);
+      catcher.stop();
+      done();
+    })
+
+    it('should report the applied mode and its settings in a single event', (done) => {
+      const { body: applied } = roomConfigured.core;
+      let reports = 0;
+
+      const onCallback = (body) => {
+        try {
+          mappedEventsOf(body).forEach(({ id, attributes }) => {
+            if (id === 'meeting-room-configured') {
+              reports += 1;
+              const roomMode = attributes['room-mode'];
+              if (attributes.meeting['internal-meeting-id'] !== meetingIntId
+                || roomMode?.mode !== applied.roomMode
+                || JSON.stringify(roomMode?.settings) !== JSON.stringify(applied.settings)
+                || roomMode?.['set-on'] !== applied.setOn
+                || roomMode?.['set-by']?.['internal-user-id'] !== setBy
+                || roomMode?.['set-by']?.['external-user-id'] !== '') {
+                throw new Error("incorrectly mapped meeting-room-configured message: " + body?.event);
+              }
+              // A second report of this apply would be dispatched along with
+              // the first one, ahead of this marker
+              redisClient.publish(testChannel, JSON.stringify(Helpers.rawMessage));
+              return;
+            }
+
+            if (id === 'user-presenter-assigned') {
+              catcher.removeListener('callback', onCallback);
+              if (reports === 1) {
+                done();
+              } else {
+                done(new Error(`expected one meeting-room-configured event, got ${reports}`));
+              }
+            }
+          });
+        } catch (error) {
+          catcher.removeListener('callback', onCallback);
+          done(error);
+        }
+      };
+
+      catcher.on('callback', onCallback);
+      redisClient.publish(testChannel, JSON.stringify(roomConfigured));
+    })
+
+    it('should report it again when the mode changes or is applied again after an edit', (done) => {
+      // class -> meeting -> meeting again, after an edit to its settings
+      const meeting = {
+        lockSettings: { presenterPolicy: 'freeForAll' },
+        usersPolicies: { multiUserWhiteboardEnabled: false },
+      };
+      const applied = [
+        roomConfigured,
+        withMode('meeting', meeting),
+        withMode('meeting', { ...meeting, lockSettings: { ...meeting.lockSettings, disablePublicChat: true } }),
+      ];
+      const reported = [];
+
+      const onCallback = (body) => {
+        try {
+          mappedEventsOf(body).forEach(({ id, attributes }) => {
+            if (id !== 'meeting-room-configured') return;
+            reported.push(attributes['room-mode']);
+
+            if (reported.length < applied.length) {
+              redisClient.publish(testChannel, JSON.stringify(applied[reported.length]));
+              return;
+            }
+
+            catcher.removeListener('callback', onCallback);
+            const matches = applied.every(({ core: { body: sent } }, index) => (
+              reported[index]?.mode === sent.roomMode
+              && JSON.stringify(reported[index]?.settings) === JSON.stringify(sent.settings)
+            ));
+            if (matches) {
+              done();
+            } else {
+              done(new Error("room modes not reported in full: " + JSON.stringify(reported)));
+            }
+          });
+        } catch (error) {
+          catcher.removeListener('callback', onCallback);
+          done(error);
+        }
+      };
+
+      catcher.on('callback', onCallback);
+      redisClient.publish(testChannel, JSON.stringify(applied[0]));
+    })
+
+    it('should resolve the external ID of the user who applied the mode', (done) => {
+      // extId differs from intId, so echoing the internal ID fails the test
+      const setterExtId = 'ext-moderator-0001';
+      const setterJoined = JSON.parse(JSON.stringify(Helpers.rawMessageUserJoined));
+      setterJoined.envelope.routing.meetingId = meetingIntId;
+      setterJoined.envelope.routing.userId = setBy;
+      setterJoined.core.header.meetingId = meetingIntId;
+      setterJoined.core.header.userId = setBy;
+      setterJoined.core.body.intId = setBy;
+      setterJoined.core.body.extId = setterExtId;
+
+      const onCallback = (body) => {
+        try {
+          mappedEventsOf(body).forEach(({ id, attributes }) => {
+            // user-joined is only delivered after its user mapping is stored
+            if (id === 'user-joined' && attributes.user['internal-user-id'] === setBy) {
+              redisClient.publish(testChannel, JSON.stringify(roomConfigured));
+              return;
+            }
+            if (id !== 'meeting-room-configured') return;
+
+            catcher.removeListener('callback', onCallback);
+            const setByUser = attributes['room-mode']?.['set-by'];
+            if (setByUser?.['internal-user-id'] === setBy
+              && setByUser?.['external-user-id'] === setterExtId) {
+              done();
+            } else {
+              done(new Error("set-by not resolved: " + body?.event));
+            }
+          });
+        } catch (error) {
+          catcher.removeListener('callback', onCallback);
+          done(error);
+        }
+      };
+
+      catcher.on('callback', onCallback);
+      redisClient.publish(testChannel, JSON.stringify(setterJoined));
+    })
+
+    // akka sends it in every meeting; nothing here may gate it on those flags
+    it('should report it in a meeting created without record and meetingKeepEvents', (done) => {
+      const meetingExtId = 'room-configured-no-record';
+      const created = JSON.parse(JSON.stringify(Helpers.rawMessageMeetingCreated));
+      created.core.body.props.meetingProp.intId = meetingIntId;
+      created.core.body.props.meetingProp.extId = meetingExtId;
+      created.core.body.props.recordProp.record = false;
+      created.core.body.props.recordProp.keepEvents = false;
+
+      const onCallback = (body) => {
+        try {
+          mappedEventsOf(body).forEach(({ id, attributes }) => {
+            // meeting-created is only delivered after its meeting mapping is stored
+            if (id === 'meeting-created' && attributes.meeting['internal-meeting-id'] === meetingIntId) {
+              redisClient.publish(testChannel, JSON.stringify(roomConfigured));
+              return;
+            }
+            if (id !== 'meeting-room-configured') return;
+
+            catcher.removeListener('callback', onCallback);
+            if (attributes.meeting['internal-meeting-id'] === meetingIntId
+              && attributes.meeting['external-meeting-id'] === meetingExtId
+              && attributes['room-mode']?.mode === roomConfigured.core.body.roomMode) {
+              done();
+            } else {
+              done(new Error("meeting-room-configured not delivered: " + body?.event));
+            }
+          });
+        } catch (error) {
+          catcher.removeListener('callback', onCallback);
+          done(error);
+        }
+      };
+
+      catcher.on('callback', onCallback);
+      redisClient.publish(testChannel, JSON.stringify(created));
     })
   });
 

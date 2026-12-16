@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+### UNRELEASED
+
+* feat(events): add support for meeting-room-configured
+
 ### v3.8.0
 
 * feat(events): add support for user-role-changed
