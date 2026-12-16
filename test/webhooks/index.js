@@ -611,6 +611,72 @@ export default function suite({
       catcher.on('callback', onCallback);
       redisClient.publish(testChannel, JSON.stringify(created));
     })
+
+    it('should forward roomConfig intact alongside the other settings', (done) => {
+      const { settings: sent } = roomConfigured.core.body;
+
+      const onCallback = (body) => {
+        try {
+          mappedEventsOf(body).forEach(({ id, attributes }) => {
+            if (id !== 'meeting-room-configured') return;
+
+            catcher.removeListener('callback', onCallback);
+            const settings = attributes['room-mode']?.settings || {};
+            const { roomConfig } = settings;
+            // every flag is forwarded, the false ones included
+            const flags = Object.keys(sent.roomConfig);
+            const intact = roomConfig
+              && Object.keys(roomConfig).length === flags.length
+              && flags.every((flag) => roomConfig[flag] === sent.roomConfig[flag]);
+            const others = ['lockSettings', 'usersPolicies', 'voiceSettings'].every((group) => (
+              JSON.stringify(settings[group]) === JSON.stringify(sent[group])
+            ));
+            if (intact && others) {
+              done();
+            } else {
+              done(new Error("roomConfig not forwarded intact: " + body?.event));
+            }
+          });
+        } catch (error) {
+          catcher.removeListener('callback', onCallback);
+          done(error);
+        }
+      };
+
+      catcher.on('callback', onCallback);
+      redisClient.publish(testChannel, JSON.stringify(roomConfigured));
+    })
+
+    // servers without roomConfig in RoomConfiguredEvtMsg
+    it('should report it without roomConfig when the server does not send it', (done) => {
+      const legacy = JSON.parse(JSON.stringify(roomConfigured));
+      delete legacy.core.body.settings.roomConfig;
+
+      const onCallback = (body) => {
+        try {
+          mappedEventsOf(body).forEach(({ id, attributes }) => {
+            if (id !== 'meeting-room-configured') return;
+
+            catcher.removeListener('callback', onCallback);
+            const roomMode = attributes['room-mode'];
+            const groups = Object.keys(roomMode?.settings || {});
+            if (roomMode?.mode === legacy.core.body.roomMode
+              && !groups.includes('roomConfig')
+              && JSON.stringify(roomMode.settings) === JSON.stringify(legacy.core.body.settings)) {
+              done();
+            } else {
+              done(new Error("legacy meeting-room-configured incorrectly mapped: " + body?.event));
+            }
+          });
+        } catch (error) {
+          catcher.removeListener('callback', onCallback);
+          done(error);
+        }
+      };
+
+      catcher.on('callback', onCallback);
+      redisClient.publish(testChannel, JSON.stringify(legacy));
+    })
   });
 
   describe('/POST raw message', () => {

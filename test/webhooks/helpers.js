@@ -294,6 +294,16 @@ helpers.rawMessageRoomConfigured = {
         },
         voiceSettings: {
           muteOnStart: true
+        },
+        roomConfig: {
+          virtualBackgrounds: true,
+          userReactions: true,
+          reactions: true,
+          raiseHand: true,
+          polls: false,
+          quizzes: true,
+          breakoutRooms: true,
+          allowStartStopRecording: false
         }
       },
       setBy: 'w_roommoderator',
