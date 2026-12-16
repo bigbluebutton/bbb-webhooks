@@ -339,7 +339,9 @@ export default class WebhooksEvent {
       case "RoomConfiguredEvtMsg": {
         const { roomMode, settings, setBy, setOn } = messageObj.core.body;
         // settings is passed through as akka sends it: the room's lockSettings,
-        // usersPolicies and voiceSettings once the mode is applied
+        // usersPolicies and voiceSettings once the mode is applied, and its
+        // roomConfig (the room's features, true = allowed) when the server
+        // sends it; older servers do not, so it is absent rather than empty
         this.outputEvent.data.attributes["room-mode"] = {
           "mode": roomMode,
           "settings": settings,
