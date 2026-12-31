@@ -29,7 +29,9 @@ class HookCompartment extends StorageCompartmentKV {
       callbackURL: payload.callbackURL,
       externalMeetingID: payload.externalMeetingID,
       // Should be an array
-      eventID: payload.eventID?.split(','),
+      eventID: payload.eventID?.startsWith('[')
+        ? JSON.parse(payload.eventID)
+        : payload.eventID?.split(','),
       // Should be a boolean
       permanent: payload.permanent === 'true',
       // Should be a boolean
@@ -96,7 +98,9 @@ class HookCompartment extends StorageCompartmentKV {
     const payload = this._buildPayload({
       callbackURL,
       meetingID,
-      eventID: eventID?.toLowerCase().split(','),
+      eventID: Array.isArray(eventID)
+        ? eventID.map(event => event.toLowerCase())
+        : eventID?.toLowerCase().split(','),
       permanent,
       getRaw,
     });
@@ -161,7 +165,10 @@ class HookCompartment extends StorageCompartmentKV {
             const payloadWithID = this.deserialize(data);
 
             if (payloadWithID && Object.keys(payloadWithID).length > 0) {
-              await this.addSubscription(payloadWithID);
+              await this.addSubscription({
+                ...payloadWithID,
+                meetingID: payloadWithID.externalMeetingID,
+              });
             }
           } catch (error) {
             this.logger.error('error getting information for a mapping from redis', error);
