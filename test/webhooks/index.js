@@ -1,3 +1,4 @@
+import assert from 'assert';
 import { describe, it, before, after, beforeEach, afterEach } from 'mocha';
 import request from 'supertest';
 import config from 'config';
@@ -47,6 +48,80 @@ export default function suite({
     });
 
     done();
+  });
+
+  describe('filtered hook resync', () => {
+    const eventIDs = [
+      'meeting-created',
+      'meeting-ended',
+      'user-joined',
+      'user-left',
+    ];
+
+    const cases = [
+      {
+        name: 'should restore a filtered hook from Redis with its original event IDs',
+        eventID: eventIDs.join(','),
+        expected: eventIDs,
+      },
+      {
+        name: 'should restore a hook with comma-separated event IDs in Redis',
+        eventID: eventIDs.join(','),
+        storedEventID: eventIDs.join(','),
+        expected: eventIDs,
+      },
+      {
+        name: 'should restore a hook without an event filter',
+        expected: null,
+      },
+      {
+        name: 'should preserve the meeting scope of a filtered hook',
+        eventID: eventIDs.join(','),
+        meetingID: 'issue-85-test-meeting',
+        expected: eventIDs,
+      },
+    ];
+
+    for (const { name, eventID, storedEventID, expected, meetingID } of cases) {
+      it(name, async () => {
+        const hooks = Hook.get();
+        const callbackURL = 'http://127.0.0.1:3015/callback';
+
+        const { hook } = await hooks.addSubscription({
+          callbackURL,
+          eventID,
+          meetingID,
+          permanent: false,
+          getRaw: false,
+        });
+
+        const originalStorage = hooks.localStorage;
+
+        try {
+          if (storedEventID !== undefined) {
+            await redisClient.hSet(
+              `${hooks.prefix}:${hook.id}`,
+              'eventID',
+              storedEventID,
+            );
+          }
+
+          hooks.localStorage = {};
+          await hooks.resync();
+
+          const restored = await hooks.getHook(hook.id);
+
+          assert.ok(restored, 'hook was not restored from Redis');
+          assert.strictEqual(restored.id, hook.id);
+          assert.strictEqual(restored.payload.callbackURL, callbackURL);
+          assert.deepStrictEqual(restored.payload.eventID, expected);
+          assert.strictEqual(restored.payload.externalMeetingID, meetingID ?? null);
+        } finally {
+          hooks.localStorage = originalStorage;
+          await hooks.removeSubscription(hook.id);
+        }
+      });
+    }
   });
 
   describe('GET /hooks/list permanent', () => {
